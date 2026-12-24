@@ -1,6 +1,6 @@
 # SENTINEL: a local SOC dashboard for one computer
 
-![Demo mode](docs/demo.png)
+![Overview page in demo mode](docs/screenshots/overview.png)
 
 SENTINEL is a small Security Operations Center (SOC) console that watches **the computer it runs on**. It collects
 network connections, DNS lookups, logins and sudo use. It runs detection rules mapped to MITRE ATT&CK and raises alerts
@@ -13,6 +13,14 @@ reach the right conclusion, and did your mitigation actually stop the activity? 
 
 > **What it is not:** SENTINEL is a monitoring and detection tool for a single host. It does **not** block attacks,
 > it is not antivirus, and it does not make a network "unhackable". It helps you see and understand what happens.
+
+## Screenshots
+All taken in demo mode, so every user, address and alert is simulated.
+
+| | |
+|---|---|
+| **Alerts:** the triage queue<br>![Alerts page](docs/screenshots/alerts.png) | **Alert details:** evidence, guidance and notes<br>![Alert details](docs/screenshots/alert-detail.png) |
+| **Logins & Sessions**<br>![Logins page](docs/screenshots/logins.png) | **Investigate:** offline phishing check<br>![Investigate page](docs/screenshots/investigate.png) |
 
 ---
 
