@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<!-- W8 regression harness (audit A3-01, A3-07, A3-10, A3-13). Loaded by tests/test_w8_ui.py via headless Chrome (file://).
+     fetch is stubbed and every request is recorded; no server, network or DB is touched. -->
+<html><head><meta charset="utf-8">
+<script>
+const NOW = Date.now() / 1000;
+const CALLS = [];
+const ALERT = { id: 7, rule: 'new_listener', severity: 3, title: 'New listener nc on 0.0.0.0:4445/tcp', entity: 'tcp/4445', status: 'open',
+  ts: NOW - 60, updated: NOW - 30, count: 1, data: { evidence: { port: 4445, proto: 'tcp', process: 'nc' }, mitre: 'T1571' }, events: [] };
+const ALERT8 = { id: 8, rule: 'phishing_analysis', severity: 1, title: 'Analyst lookup: verify-account.xyz is malicious', entity: 'verify-account.xyz',
+  status: 'open', ts: NOW - 90, updated: NOW - 80, count: 1, events: [],
+  data: { mitre: 'T1566.002', evidence: { entity: 'verify-account.xyz', via: 'www.google.com', target: 'https://www.google.com/url?q=https://paypal.com.verify-account.xyz/login', brand_match: 'paypal' } } };
+const LONGNOTE = 'n'.repeat(150) + 'END';
+const ALERT10 = { id: 10, rule: 'ssh_bruteforce', severity: 4, title: 'SSH brute force SUCCEEDED', entity: '203.0.113.7', status: 'investigating',
+  ts: NOW - 99, updated: NOW - 50, count: 1, events: [], data: {}, notes: 'x',
+  history: [{ ts: NOW - 60, field: 'status', old: 'open', new: 'investigating' },
+            { ts: NOW - 55, field: 'notes', old: '', new: '<img src=x id=pwn onerror=alert(1)>' },
+            { ts: NOW - 50, field: 'notes', old: 'short', new: LONGNOTE }] };
+const ALERT9 = { id: 9, rule: 'phishing_analysis', severity: 1, title: 'Analyst lookup: google.com is malicious', entity: 'google.com',
+  status: 'open', ts: NOW - 95, updated: NOW - 85, count: 1, events: [], data: { evidence: { entity: 'google.com' } } };
+const ALERTS = [ALERT, ALERT8, ALERT9, ALERT10];
+function route(method, p, body, url) {
+  if (p.startsWith('/api/intel/ip/')) { const rd = !/[?&]rdns=0/.test(url);
+    return [200, { ip: '203.0.113.7', is_private: false, rdns: rd ? 'scanner.example.net' : null, blocklists: [], score: 0, tags: [],
+      sources: { contacted: rd ? ['system resolver: PTR query for this IP (reaches its reverse-DNS zone)'] : [] } }]; }
+  if (p === '/api/phish/analyze' && /google\.com\/url/.test(body.target || '')) return [200, { target: body.target, type: 'url', verdict: 'malicious', score: 90,
+    deep: false, findings: [{ severity: 3, title: 'Redirect wrapper to lookalike', detail: 'paypal' }], registrable: 'google.com', entity: 'verify-account.xyz',
+    via: 'www.google.com', redirect_target: 'paypal.com.verify-account.xyz', brand_match: 'paypal', iocs: { domains: ['verify-account.xyz'] } }];
+  if (p === '/api/detect/allowlist' && method === 'POST') {
+    if (/^\*$|^0\.0\.0\.0\/0$/.test(body.pattern || '')) return [400, { error: 'pattern matches everything (match-all refused)' }];
+    return [200, body.dry_run ? { pattern: body.pattern, matched_24h: 12 } : { patterns: [body.pattern], matched_24h: 12 }]; }
+  if (p === '/api/alerts/10' && method === 'PATCH') {
+    if (typeof body.notes === 'string' && body.notes.length > 20000) return [400, { error: 'notes must be text, at most 20000 characters' }];
+    const n = Object.assign({}, ALERT10, { history: ALERT10.history.concat([{ ts: NOW, field: 'notes', old: 'x', new: body.notes }]) });
+    return [200, n]; }
+  if (/^\/api\/alerts\/\d+$/.test(p)) { const a = ALERTS.find(x => '/api/alerts/' + x.id === p); if (a) return [200, a]; }
+  if (p === '/api/phish/analyze') return [200, { target: body.target, type: 'url', verdict: 'suspicious', score: 40, deep: !!body.deep,
+    findings: [{ severity: 2, title: 'Phishing keywords in URL path', detail: 'login' }], registrable: 'evil.example', iocs: { domains: ['evil.example'] } }];
+  if (p.startsWith('/api/intel/domain/')) return [200, { domain: 'evil.example', blocklists: [], score: 0, tags: [] }];
+  if (p === '/api/alerts') return [200, ALERTS];
+  if (p === '/api/detect/baseline/listeners') return [200, { ports: method === 'POST' ? [`${body.proto}/${body.port}`] : [] }];
+  if (p === '/api/detect/allowlist') return [200, { patterns: [] }];
+  if (p === '/api/detect/rules') return [200, []];
+  if (p === '/api/health') return [200, { 'intel.reputation': { ok: true, detail: 'x', feed_updates: false, feed_age_newest: 10 * 86400, feed_age_oldest: 10 * 86400, stale: true } }];
+  if (p === '/api/settings') return [200, { feed_updates: false, online_lookups: false, syn_rdns: true, retention_days: 7, key_store: 'keyring', api_keys: { abuseipdb: false, abusech: false } }];
+  if (p === '/api/intel/feeds') return [200, { feeds: [{ name: 'feodo', kind: 'ip', entries: 5, ok: true, last_updated: NOW - 10 * 86400 },
+    { name: 'urlhaus', kind: 'url', entries: 9, ok: true, last_updated: NOW - 10 * 86400, provenance: 'mirror', url: 'https://mirror.example/urlhaus.txt',
+      next_source: { url: 'https://mirror.example/urlhaus.txt', provenance: 'mirror' } }], country_db: {} }];
+  if (p === '/api/intel/feeds/refresh') return [403, { error: 'Feed downloads are disabled (offline mode).' }];
+  if (p === '/api/logins/stats') return [200, { by_kind: {}, failed_by_ip: [], failed_by_user: [], timeline: [], success_total: 0, failed_total: 0 }];
+  if (p === '/api/logins/sessions') return [200, { sessions: [] }];
+  if (p === '/api/logins/recent') return [200, { events: [] }];
+  if (p === '/api/logins/sudo') return [200, { commands: [
+    { id: 1, ts: NOW - 50, user: 'alice', target_user: 'root', command: '/bin/bash', tty: 'pts/1' },
+    { id: 2, ts: NOW - 40, user: 'root', command: '/usr/bin/mint-refresh-cache', is_noise: 1 },
+    { id: 3, ts: NOW - 30, user: 'root', command: '/usr/sbin/backlight-helper', is_noise: 1 }], failed: [] }];
+  if (p === '/api/summary') return [200, { open_alerts: 1, events_24h: 0, noise_24h: 0 }];
+  if (p === '/api/events') return [200, []];
+  return [404, { error: 'stub: no route' }];
+}
+window.fetch = async (u, o = {}) => {
+  const p = String(u).split('?')[0]; const method = (o.method || 'GET').toUpperCase();
+  let body = {}; try { body = o.body && typeof o.body === 'string' ? JSON.parse(o.body) : {}; } catch (e) {}
+  CALLS.push({ method, url: String(u), path: p, body });
+  const [status, j] = route(method, p, body, String(u));
+  return { ok: status < 400, status, json: async () => j };
+};
+window.confirm = () => true;
+</script>
+<script src="../../static/vendor/echarts.min.js"></script>
+</head><body>
+<aside id="nav"><nav id="navlinks"></nav></aside><main><header id="topbar"><h1 id="viewtitle"></h1><div id="topstatus"></div></header><section id="view"></section></main>
+<div id="drawer" class="hidden"><div id="drawerbody"></div></div>
+<script src="../../static/js/core.js"></script>
+<script src="../../static/js/alerts.js"></script>
+<script src="../../static/js/logins.js"></script>
+<script src="../../static/js/investigate.js"></script>
+<script src="../../static/js/settings.js"></script>
+<script>
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const q = s => document.querySelector(s);
+const txt = s => (q(s) || {}).textContent || '';
+const phish = () => CALLS.filter(c => c.path === '/api/phish/analyze').map(c => c.body);
+(async () => {
+  const out = {};
+  try {
+    SOC.boot();
+    // A3-01: navigating to a URL investigation runs OFFLINE analysis only
+    location.hash = '#investigate?type=url&value=' + encodeURIComponent('https://evil.example/login?uid=victim123#frag');
+    await sleep(700);
+    out.nav_phish = phish();
+    out.deep_button = !!q('.inv-deep');
+    out.deep_section = txt('.inv-out');
+    // explicit opt-in: deep runs, query string stripped by default
+    q('.inv-deep').click(); await sleep(700);
+    out.after_click_phish = phish();
+    // reload / Back to the same hash must not re-run deep
+    location.hash = '#alerts'; await sleep(300);
+    location.hash = '#investigate?type=url&value=' + encodeURIComponent('https://evil.example/login?uid=victim123#frag');
+    await sleep(700);
+    out.after_back_phish = phish();
+
+    // A3-07: listener alert -> listener baseline, no dead-end port: allowlist
+    location.hash = '#alerts?id=7'; await sleep(700);
+    out.fp_base = !!q('#drawerbody .w8-fp-base');
+    out.fp_pat = (q('#drawerbody .w8-fp-pat') || {}).value || null;
+    out.baseline_btn = !!q('#drawerbody [data-act="baseline"]');
+    q('#drawerbody [data-act="baseline"]').click(); await sleep(500);
+    out.baseline_calls = CALLS.filter(c => c.path === '/api/detect/baseline/listeners' && c.method === 'POST').map(c => c.body);
+    out.allow_calls = CALLS.filter(c => c.path === '/api/detect/allowlist' && c.method === 'POST').length;
+    out.patch_calls = CALLS.filter(c => c.path === '/api/alerts/7' && c.method === 'PATCH').map(c => c.body);
+
+    // A3-10: offline feed mode + age surfaced, copy accurate
+    location.hash = '#settings'; await sleep(900);
+    out.feeds_text = txt('.st-feeds');
+    out.refresh_disabled = !!(q('.st-frefresh') || {}).disabled;
+    out.privacy = txt('.st-privacy');
+    out.online_state = txt('.st-online-st');
+    out.feed_age_flag = !!document.querySelector('.st-feeds td.bad-t');
+
+    // A3-13: hidden automated sudo is counted and can be shown
+    location.hash = '#logins'; await sleep(900);
+    out.sudo_sub = txt('.lg-sudo-sub');
+    out.sudo_rows_default = document.querySelectorAll('.lg-sudo tbody tr').length;
+    out.sudo_kpi_d = txt('.lg-kpis .kpi[data-k="2"] .d');
+    q('.lg-sudo-noise').click(); await sleep(700);
+    out.sudo_rows_all = document.querySelectorAll('.lg-sudo tbody tr').length;
+    out.sudo_noise_req = CALLS.filter(c => c.path === '/api/logins/sudo').every(c => /noise=1/.test(c.url));
+
+    // A3-09 / W5 extras: effective settings, abuse.ch key, provenance (settings view rendered above)
+    location.hash = '#settings'; await sleep(900);
+    out.eff_text = txt('.st-eff');
+    out.eff_syn = txt('.st-eff tr[data-k="syn_rdns"] .st-eff-v');
+    out.eff_feed = txt('.st-eff tr[data-k="feed_updates"] .st-eff-v');
+    out.abusech_field = !!q('.st-keys input[name="abusech"]');
+    out.prov = txt('.st-feeds .st-prov');
+    out.privacy2 = txt('.st-privacy');
+    // A1-12: settings add of a match-all pattern shows the server's reason
+    q('.st-alin').value = '*'; q('.st-alform').dispatchEvent(new Event('submit', { cancelable: true })); await sleep(500);
+    out.st_al_err = txt('.st-alprev');
+    out.st_al_saved = CALLS.filter(c => c.path === '/api/detect/allowlist' && c.method === 'POST' && c.body.pattern === '*' && !c.body.dry_run).length;
+
+    // A3-17: IP investigation is PTR-free by default; PTR is an explicit button; contacted sources shown
+    location.hash = '#investigate?type=ip&value=203.0.113.7'; await sleep(800);
+    const ipc = () => CALLS.filter(c => c.path.startsWith('/api/intel/ip/')).map(c => c.url);
+    out.ip_calls1 = ipc();
+    out.rdns_btn = !!q('.inv-rdns');
+    out.contacted1 = txt('.inv-contacted');
+    q('.inv-rdns').click(); await sleep(800);
+    out.ip_calls2 = ipc();
+    out.contacted2 = txt('.inv-contacted');
+
+    // A3-02 UI: wrapper URL pivots on the attacker entity, shows via
+    location.hash = '#investigate?type=url&value=' + encodeURIComponent('https://www.google.com/url?q=https://paypal.com.verify-account.xyz/login'); await sleep(900);
+    out.wrap_banner = txt('.w8-banner');
+    out.wrap_related = Array.from(document.querySelectorAll('[data-alert]')).map(x => +x.dataset.alert);
+
+    // A3-02 / A3-14 / A1-12 in the alert drawer
+    location.hash = '#alerts?id=8'; await sleep(800);
+    out.a8_pat = (q('#drawerbody .w8-fp-pat') || {}).value || null;
+    out.a8_via = txt('#drawerbody .w8-via');
+    out.a8_runbook = txt('#drawerbody .w8-runbook');
+    out.a8_resolved_btn = !!q('#drawerbody [data-act="resolved"]');
+    q('#drawerbody [data-act="fp"]').click();
+    const al = q('#drawerbody .w8-fp-allow'); al.checked = true; al.dispatchEvent(new Event('change')); await sleep(500);
+    out.a8_preview = txt('#drawerbody .w8-fp-prev');
+    q('#drawerbody .w8-fp-pat').value = '*';
+    q('#drawerbody [data-act="fp-confirm"]').click(); await sleep(500);
+    out.a8_err = txt('#drawerbody .w8-fp-prev');
+    out.a8_fp_patched = CALLS.filter(c => c.path === '/api/alerts/8' && c.method === 'PATCH' && c.body.status === 'false_positive').length;
+    q('#drawerbody [data-act="resolved"]').click(); await sleep(500);
+    out.a8_resolved = CALLS.filter(c => c.path === '/api/alerts/8' && c.method === 'PATCH').map(c => c.body.status);
+    location.hash = '#alerts?id=9'; await sleep(800);
+    out.a9_pat = (q('#drawerbody .w8-fp-pat') || {}).value || null;
+    out.a9_legit = txt('#drawerbody .w8-fp-legit');
+
+    // A3-14 history
+    location.hash = '#alerts?id=10'; await sleep(800);
+    out.h_rows = document.querySelectorAll('#drawerbody .w8-history tr').length;
+    out.h_text = txt('#drawerbody .w8-hist');
+    out.h_injected = !!document.getElementById('pwn') || !!q('#drawerbody .w8-hist img');
+    out.h_details = !!q('#drawerbody .w8-hist details');
+    q('#drawerbody .w8-notes').value = 'saved-note-xyz'; q('#drawerbody [data-act="notes"]').click(); await sleep(500);
+    out.h_rows_after = document.querySelectorAll('#drawerbody .w8-history tr').length;
+    out.h_text_after = txt('#drawerbody .w8-hist');
+    q('#drawerbody .w8-notes').value = 'z'.repeat(20001); q('#drawerbody [data-act="notes"]').click(); await sleep(500);
+    out.h_notes_err = txt('#drawerbody .w8-notes-st');
+  } catch (e) { out.error = String(e && e.stack || e); }
+  const pre = document.createElement('pre'); pre.id = 'RESULT'; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
+})();
+</script></body></html>

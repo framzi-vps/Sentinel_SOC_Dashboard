@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# SENTINEL launcher: soc [start|open|stop|restart|status|logs|demo]   (default: start + open browser)
+umask 077
+# macOS (and the demo on any system) uses the portable launcher; the rest of this file is Linux-only.
+if [ "$(uname -s)" != Linux ]; then
+  SELF="$0"; while [ -L "$SELF" ]; do L="$(readlink "$SELF")"; case "$L" in /*) SELF="$L";; *) SELF="$(dirname "$SELF")/$L";; esac; done
+  exec python3 "$(cd "$(dirname "$SELF")" && pwd)/soc.py" "$@"
+fi
+DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; PY="$DIR/.venv/bin/python"; PID="$DIR/data/soc.pid"
+[ -x "$PY" ] || { echo "Not installed yet. Run ./install.sh first (see README.md)." >&2; exit 1; }
+[ "${1:-}" = demo ] && exec "$PY" "$DIR/soc.py" "$@"
+PORT=$("$PY" -c "import sys;sys.path.insert(0,'$DIR');from core import config;print(int(config.get('port')))" 2>/dev/null || echo 7777)
+URL="http://127.0.0.1:$PORT"; mkdir -p "$DIR/data"
+pid(){ [ -f "$PID" ] && cat "$PID"; }
+# running = pid alive AND it is really our app.py (guards against pid reuse)
+running(){ local p cmd cwd; p=$(pid) && [ -n "$p" ] && [ "$p" -eq "$p" ] 2>/dev/null || return 1
+  cmd=$(tr '\0' ' ' </proc/"$p"/cmdline 2>/dev/null) && [ -n "$cmd" ] || return 1
+  [ "$(stat -c %u /proc/"$p" 2>/dev/null)" = "$(id -u)" ] || return 1
+  cwd=$(readlink -f /proc/"$p"/cwd 2>/dev/null)
+  if [ -n "$cwd" ]; then [ "$cwd" = "$DIR" ] && [[ "$cmd" == *app.py* ]]
+  else  # file capabilities make the capture server non-dumpable: /proc/<pid>/cwd is hidden even from its owner.
+        # Then require its exact command line; the pid file itself lives in our 0700 data dir, written by app.py.
+        [ "$cmd" = "$CAP_BIN -s app.py " ]; fi; }
+port_busy(){ ss -ltnH "sport = :$PORT" 2>/dev/null | grep -q .; }
+# One-time login link (120 s, single use, file 0600). The token is visible in xdg-open's argv only briefly and is useless once used.
+open_ui(){ local t; t=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40)
+  printf '%s' "$t" >"$DIR/data/.login_token"; chmod 600 "$DIR/data/.login_token"
+  (xdg-open "$URL/login?t=$t" >/dev/null 2>&1 &); }
+# Capture interpreter installed by setup_capture.sh (A1-01/A1-11). Used only if it is a root-owned regular file in a
+# root-owned, non-writable dir, has exactly cap_net_raw, and matches the venv's Python version; else plain venv python.
+CAP_BIN=/usr/local/lib/sentinel/python3-capture
+VENV_VER=$(sed -n 's/^version *= *\([0-9]*\.[0-9]*\).*/\1/p' "$DIR/.venv/pyvenv.cfg" 2>/dev/null | head -1)
+SITE="$DIR/.venv/lib/python$VENV_VER/site-packages"
+capture_py(){
+  local d; d=$(dirname "$CAP_BIN")
+  [ -n "$VENV_VER" ] && [ -d "$SITE" ] || return 0
+  [ -f "$CAP_BIN" ] && [ ! -L "$CAP_BIN" ] && [ -x "$CAP_BIN" ] && [ ! -L "$d" ] || return 0
+  [ "$(stat -c %u "$CAP_BIN")" = 0 ] && [ "$(stat -c %u "$d")" = 0 ] || return 0
+  [ $(( 0$(stat -c %a "$d") & 022 )) = 0 ] && [ $(( 0$(stat -c %a "$CAP_BIN") & 022 )) = 0 ] || return 0
+  /usr/sbin/getcap "$CAP_BIN" 2>/dev/null | grep -qE 'cap_net_raw[=+]ep$' || return 0
+  [ "$("$CAP_BIN" -I -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null)" = "$VENV_VER" ] || return 0
+  echo "$CAP_BIN"
+}
+start(){
+  if running; then echo "SENTINEL already running ($URL)"; else
+    rm -f "$PID"
+    if port_busy; then echo "Port $PORT is already in use by another program; not starting."; exit 1; fi
+    local cap; cap=$(capture_py)
+    if [ -n "$cap" ]; then   # A1-11: only app.py gets cap_net_raw; venv python/pip/tests stay unprivileged
+      (cd "$DIR" && PYTHONPATH="$SITE" exec setsid "$cap" -s app.py >"$DIR/data/soc.out" 2>&1 </dev/null &)
+    else
+      (cd "$DIR" && exec setsid "$PY" app.py >"$DIR/data/soc.out" 2>&1 </dev/null &)
+    fi
+    for i in $(seq 1 60); do running && curl -sf "$URL/api/summary" >/dev/null && break; sleep 0.25; done
+    running && echo "SENTINEL started → $URL (pid $(pid))" || { echo "Failed to start; see $DIR/data/soc.out"; tail -20 "$DIR/data/soc.out"; exit 1; }
+  fi
+  if [ "${1:-}" != "--no-open" ]; then open_ui; fi; return 0
+}
+stop(){
+  if ! running; then echo "not running"; rm -f "$PID"; return 0; fi
+  local p; p=$(pid); kill "$p"
+  for i in $(seq 1 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$p" 2>/dev/null && { kill -9 "$p"; sleep 0.5; }
+  rm -f "$PID"; port_busy && echo "warning: port $PORT still busy" || echo "SENTINEL stopped"
+}
+case "${1:-start}" in
+  start) start "${2:-}";;
+  open) running && open_ui || echo "not running - use: soc";; stop) stop;; restart) stop; start "${2:-}";;
+  status) running && echo "running (pid $(pid)) $URL" || echo "stopped"
+          [ -n "$(capture_py)" ] && echo "packet capture: enabled ($CAP_BIN, cap_net_raw only)" || echo "packet capture: off (run: sudo ./setup_capture.sh)";;
+  logs) tail -f "$DIR/data/soc.log";;
+  *) echo "usage: soc [start|open|stop|restart|status|logs|demo]";;
+esac

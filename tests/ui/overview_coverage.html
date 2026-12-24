@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- W7 regression harness (audit A3-11/A3-12). Loaded by tests/test_overview_ui.py via headless Chrome (file://).
+     Stubs fetch so the sniffer reports mode=unprivileged with zero DNS/alerts; no network or server needed.
+     ?capture=1 switches the stub to a fully healthy host. -->
+<html><head><meta charset="utf-8">
+<script>
+const CAPTURE = new URLSearchParams(location.search).get('capture') === '1';
+const R = {
+  '/api/summary': { open_alerts: 0, alerts_by_severity: {}, events_24h: 10, noise_24h: 2, failed_logins_24h: 0, dns_24h: 0 },
+  '/api/health': { 'collectors.connections': { ok: true, detail: 'ok' }, 'collectors.sniffer': CAPTURE ? { ok: true, mode: 'capture' } : { ok: false, mode: 'unprivileged', detail: 'no capture privilege' },
+    'collectors.logins': { ok: true }, 'detectors.rules': { ok: true }, 'intel.reputation': { ok: true }, 'phishing.mailbox': { ok: true } },
+  '/api/dns/status': CAPTURE ? { mode: 'capture', iface: ['wlo1'], pps: 1 } : { mode: 'unprivileged', detail: 'no capture privilege', iface: [], pps: 0 },
+  '/api/settings': { feed_updates: true, online_lookups: false },
+  '/api/intel/feeds': { feeds: [{ name: 'a', ok: true, last_updated: Date.now() / 1000 - 3600 }] },
+  '/api/mailbox/status': { profiles: [{ has_store: true }], folders: ['Inbox'] },
+  '/api/traffic/live': { connections: [] }, '/api/alerts': [], '/api/events': [], '/api/traffic/top': [], '/api/traffic/bandwidth': { sent: [], recv: [] },
+};
+window.fetch = async (u) => { const p = String(u).split('?')[0]; const b = R[p];
+  return { ok: b !== undefined, status: b === undefined ? 404 : 200, json: async () => b }; };
+</script>
+<script src="../../static/vendor/echarts.min.js"></script>
+</head><body>
+<aside id="nav"><nav id="navlinks"></nav></aside><main><header id="topbar"><h1 id="viewtitle"></h1><div id="topstatus"></div></header><section id="view"></section></main>
+<div id="drawer" class="hidden"><div id="drawerbody"></div></div>
+<script src="../../static/js/core.js"></script>
+<script src="../../static/js/overview.js"></script>
+<script src="../../static/js/traffic.js"></script>
+<script>
+SOC.boot();
+setTimeout(() => {
+  const q = s => (document.querySelector(s) || {}).textContent || '';
+  const out = { dns: q('#k-dns .v'), attn: q('#ov-attn'), cov: q('#ov-cov'), warn: q('#ov-covwarn'), alerts_d: q('#k-alerts .d') };
+  const pre = document.createElement('pre'); pre.id = 'RESULT'; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
+}, 1500);
+</script></body></html>
